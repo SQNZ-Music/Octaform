@@ -1,0 +1,60 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, name: Mac, args: '-G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"' }
+          - { os: windows-2022, name: Windows, args: '-A x64' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build ${{ matrix.args }}
+      - name: Build
+        run: cmake --build build --config Release --parallel --target okta_tests Octaform_VST3 Octaform_Standalone
+      - name: Engine tests
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Collect (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir out
+          cp -R build/Octaform_artefacts/Release/VST3/Octaform.vst3 out/
+          cp -R build/Octaform_artefacts/Release/Standalone/Octaform.app out/
+          codesign --force --deep -s - out/Octaform.vst3
+          codesign --force --deep -s - out/Octaform.app
+          cp docs/INSTALLATION.md out/
+          cd out && zip -ry ../Octaform-Mac.zip . 
+      - name: Collect (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item -Recurse build/Octaform_artefacts/Release/VST3/Octaform.vst3 out/
+          Copy-Item build/Octaform_artefacts/Release/Standalone/Octaform.exe out/
+          Copy-Item docs/INSTALLATION.md out/
+          Compress-Archive out/* Octaform-Windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Octaform-${{ matrix.name }}
+          path: Octaform-${{ matrix.name }}.zip
+          if-no-files-found: error
+      - name: pluginval (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          curl -fsSL https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip -o pv.zip && unzip -q pv.zip
+          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process --skip-gui-tests --validate out/Octaform.vst3
+      - name: pluginval (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pv.zip; Expand-Archive pv.zip pv
+          $p = Start-Process pv/pluginval.exe -ArgumentList '--strictness-level 5 --validate-in-process --skip-gui-tests --validate out/Octaform.vst3' -Wait -PassThru -NoNewWindow
+          exit $p.ExitCode

@@ -1,0 +1,9 @@
+build/
+out/
+.DS_Store
+*.pdf
+*.syx
+build-mac/
+bin/
+*.pkg
+.tools/
